@@ -71,10 +71,24 @@ async function enterApp() {
   setInterval(() => { try { backend.runNotifications(); } catch (e) { console.error(e); } }, 60000);
 }
 
+// Демо-данные сохраняются в браузере этого устройства (если браузер разрешает).
+const LS_KEY = 'gnezdo_local_v1';
+let saveTimer = null;
+function saveLocal() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(Object.fromEntries(TABLES.map(t => [t, store.list(t)])))); } catch { /* хранилище недоступно */ }
+  }, 300);
+}
+function loadLocal() {
+  try { const raw = localStorage.getItem(LS_KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
+}
 function startDemo(reason) {
-  store = memoryStore();
+  store = memoryStore(saveLocal);
   backend = createBackend(store, { getMe: () => store.get('users', 1) });
-  seedFamily(store, { demo: true, syncAllPayments: backend.syncAllPayments });
+  const saved = loadLocal();
+  if (saved && saved.users && saved.users.length) { for (const t of TABLES) for (const r of saved[t] || []) store.applyRemote(t, r.id, r); }
+  else seedFamily(store, { demo: true, syncAllPayments: backend.syncAllPayments });
   me = store.get('users', 1);
   state.demo = true;
   state.demoReason = reason;
@@ -114,13 +128,13 @@ function setupScreen() {
 async function start() {
   screen(`${logo}<h1>Гнездо</h1><p class="muted">Подключаюсь к общей базе семьи…</p>`);
   const c = window.claude;
-  if (!c || !c.use) return startDemo('Демо-режим: данные хранятся только в этой вкладке и пропадут после перезагрузки.');
+  if (!c || !c.use) return startDemo('Личная версия: данные хранятся в браузере этого устройства и не видны другим членам семьи.');
   const [db, user, assets] = await Promise.all([c.use('db'), c.use('user'), c.use('assets')]);
   viewerId = user ? await user.id() : null;
   const canWrite = user ? await user.can('data.write') : null;
   isOwner = user ? await user.isOwner() : false;
-  if (!db || !viewerId) return startDemo('Демо-режим: войдите в аккаунт Claude, чтобы видеть общие данные семьи. Сейчас изменения хранятся только в этой вкладке.');
-  if (canWrite === false) return startDemo('Демо-режим: у вас доступ только на просмотр. Попросите владельца пригласить вас редактором. Изменения сейчас хранятся только в этой вкладке.');
+  if (!db || !viewerId) return startDemo('Демо-режим: войдите в аккаунт Claude, чтобы видеть общие данные семьи. Сейчас изменения хранятся только в этом браузере.');
+  if (canWrite === false) return startDemo('Демо-режим: у вас доступ только на просмотр. Попросите владельца пригласить вас редактором. Изменения сейчас хранятся только в этом браузере.');
 
   store = memoryStore(persistTo(db));
   backend = createBackend(store, {

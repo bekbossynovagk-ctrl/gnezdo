@@ -46,3 +46,22 @@ ${js.replace(/<\/script/gi, '<\\/script')}
 fs.mkdirSync(P('artifact/dist'), { recursive: true });
 fs.writeFileSync(P('artifact/dist/gnezdo.html'), html);
 console.log('artifact/dist/gnezdo.html', Math.round(html.length / 1024), 'KB');
+
+// Та же страница для GitHub Pages: полноценный документ в docs/index.html.
+const page = `<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e2402c">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+</head>
+<body>
+${html}</body>
+</html>
+`;
+fs.mkdirSync(P('docs'), { recursive: true });
+fs.writeFileSync(P('docs/index.html'), page);
+fs.copyFileSync(P('public/icon.svg'), P('docs/icon.svg'));
+fs.writeFileSync(P('docs/.nojekyll'), '');
+console.log('docs/index.html', Math.round(page.length / 1024), 'KB');
