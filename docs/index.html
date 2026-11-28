@@ -758,11 +758,13 @@ async function menu(params) {
   const days = [...Array(7)].map((_, i) => addDays(week, i));
   const evWarn = d.eventWarnings.flatMap(x => x.warnings.map(w => ({ ...w, event: d.events.find(e => e.id === x.event_id) })));
   return `${weekNav(week, '#/food/menu?')}
-  ${canMenu() ? `<div class="toolbar">
+  <div class="toolbar">
+    <button class="btn sm primary" data-a="restr-bulk">🚫 Запрещённые продукты</button>
+  ${canMenu() ? `
     <button class="btn sm" data-a="menu-copy" data-week="${week}">Скопировать прошлую неделю</button>
     <button class="btn sm" data-a="menu-save-tpl" data-week="${week}">Сохранить как шаблон</button>
     ${tpls.length ? `<button class="btn sm" data-a="menu-apply-tpl" data-week="${week}">Применить шаблон</button>` : ''}
-    <a class="btn sm ghost" href="#/food/shopping?week=${week}">🛒 Список покупок</a></div>` : ''}
+    <a class="btn sm ghost" href="#/food/shopping?week=${week}">🛒 Список покупок</a>` : ''}</div>
   ${evWarn.length ? `<div class="card warn-card">${evWarn.map(w => `<div class="warn forbidden">⚠ Праздник «${esc(w.event.title)}»: ${esc(w.user_name)} — нельзя «${esc(w.product)}»</div>`).join('')}</div>` : ''}
   <div class="menu-grid">
     ${days.map(date => { const ev = d.events.filter(e => e.date === date); return `<div class="menu-day ${date === t0 ? 'today' : ''}">
@@ -772,6 +774,7 @@ async function menu(params) {
   </div>
   <p class="meta">Количество ингредиентов в блюдах — на ${d.portions} порций; в дни праздников автоматически пересчитывается на ${d.portions} + гости.</p>`;
 }
+const splitProducts = text => [...new Set(String(text || '').split(/[,;\n]/).map(s => s.trim()).filter(Boolean))];
 const parseSubs = text => text.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
   const [name, ...rest] = l.split(':');
   const u = state.users.find(x => x.name.toLowerCase() === name.trim().toLowerCase());
@@ -795,8 +798,44 @@ act({
         { name: 'subs', label: 'Замена для участников (строка: «Имя: блюдо»)', type: 'textarea', rows: 2, value: (m.subs || []).map(s => `${userName(s.user_id)}: ${s.dish}`).join('\n'), placeholder: 'Жасмин: каша на воде' },
         ...(dish ? [{ type: 'info', name: 'i', html: `<h4>Ингредиенты на ${m.people} чел.</h4>${dishDetails(dish, m.people)}` }] : []),
         { type: 'info', name: 'j', html: '<a href="#/food/dishes" class="link">Добавить новое блюдо в библиотеку →</a>' },
+        { name: 'forbid_user', label: '🚫 Добавить запрещённый продукт — кому', type: 'select', options: [['', '— не добавлять —'], ...userOptions(false, u => isAdmin() || u.id === state.me.id)], value: '' },
+        { name: 'forbid_products', label: 'Запрещённые продукты (через запятую)', placeholder: 'орехи, молоко', hint: 'Меню сразу проверится: блюда с этими продуктами получат предупреждение' },
       ],
-      onSubmit: data => api('/api/menu', { method: 'PUT', body: { date, meal, dish_id: data.dish_id ? Number(data.dish_id) : null, cook_id: data.cook_id ? Number(data.cook_id) : null, subs: parseSubs(data.subs) } }),
+      onSubmit: async data => {
+        const products = splitProducts(data.forbid_products);
+        if (products.length && !data.forbid_user) throw new Error('Выберите, кому запрещены продукты');
+        if (data.forbid_user) {
+          const have = (await api('/api/r/restrictions')).items.filter(r => r.user_id === Number(data.forbid_user) && r.kind === 'forbidden').map(r => r.product.toLowerCase());
+          for (const p of products.filter(p => !have.includes(p.toLowerCase())))
+            await api('/api/r/restrictions', { method: 'POST', body: { user_id: Number(data.forbid_user), product: p, kind: 'forbidden', note: null } });
+        }
+        if (canMenu()) await api('/api/menu', { method: 'PUT', body: { date, meal, dish_id: data.dish_id ? Number(data.dish_id) : null, cook_id: data.cook_id ? Number(data.cook_id) : null, subs: parseSubs(data.subs) } });
+      },
+    });
+  },
+  /** Все запрещённые продукты семьи в одной форме: строка на участника. */
+  async 'restr-bulk'() {
+    const all = (await api('/api/r/restrictions')).items;
+    const editable = state.users.filter(u => isAdmin() || u.id === state.me.id);
+    const manual = uid => all.filter(r => r.user_id === uid && r.kind === 'forbidden' && !(r.source || '').startsWith('rec:'));
+    const doctor = uid => all.filter(r => r.user_id === uid && r.kind === 'forbidden' && (r.source || '').startsWith('rec:'));
+    openForm({
+      title: 'Запрещённые продукты',
+      fields: [
+        { type: 'info', name: 'i', html: '<p class="meta">Перечислите через запятую. Блюда в меню с этими продуктами будут помечены предупреждением с именем человека.</p>' },
+        ...editable.map(u => ({ name: `u${u.id}`, label: u.name, value: manual(u.id).map(r => r.product).join(', '), placeholder: 'например: орехи, молоко',
+          hint: doctor(u.id).length ? `По рекомендации врача (меняется в разделе «Врачи»): ${doctor(u.id).map(r => r.product).join(', ')}` : '' })),
+      ],
+      onSubmit: async d => {
+        for (const u of editable) {
+          const want = splitProducts(d[`u${u.id}`]);
+          const wantL = want.map(p => p.toLowerCase());
+          const cur = manual(u.id);
+          for (const r of cur) if (!wantL.includes(r.product.toLowerCase())) await api(`/api/r/restrictions/${r.id}`, { method: 'DELETE' });
+          const curL = cur.map(r => r.product.toLowerCase());
+          for (const p of want) if (!curL.includes(p.toLowerCase())) await api('/api/r/restrictions', { method: 'POST', body: { user_id: u.id, product: p, kind: 'forbidden', note: null } });
+        }
+      },
     });
   },
   'dish-view'(el) {
