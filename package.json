@@ -1,0 +1,12 @@
+{
+  "name": "gnezdo",
+  "version": "1.0.0",
+  "description": "Гнездо — закрытый семейный сайт: питание, домашние дела, учёба, врачи",
+  "private": true,
+  "main": "server/server.js",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/server.js",
+    "seed:clean": "node -e \"require('fs').rmSync('data',{recursive:true,force:true})\""
+  }
+}
