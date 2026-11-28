@@ -10,7 +10,7 @@ export async function render() {
   <section class="card">
     <div class="profile-head">${avatar(me, 'lg')}<div><h2>${esc(me.name)}</h2><p class="muted">${me.role === 'admin' ? 'Администратор' : 'Участник'}${state.embed ? '' : ' · логин ' + esc(me.login)}</p></div></div>
     <div class="toolbar"><button class="btn sm" data-a="me-edit">Имя и цвет</button>${state.embed ? '' : '<button class="btn sm" data-a="me-pass">Сменить пароль</button>'}
-      ${state.demo ? '' : `<button class="btn sm ghost danger" data-a="logout">${state.embed ? 'Я не ' + esc(me.name) + ' — сменить' : 'Выйти'}</button>`}</div>
+      ${state.demo || (state.embed && !state.canRepick) ? '' : `<button class="btn sm ghost danger" data-a="logout">${state.embed ? 'Я не ' + esc(me.name) + ' — сменить' : 'Выйти'}</button>`}</div>
     <h4>Мои ограничения в питании</h4>
     <div class="tags">${restr.map(r => `<span class="tag ${r.kind === 'forbidden' ? 'red' : 'amber'}">${esc(r.product)}</span>`).join('') || '<span class="muted">нет</span>'}</div>
     <a class="link" href="#/food/products">Изменить →</a>
@@ -26,11 +26,15 @@ export async function render() {
 
 async function adminBlock() {
   const s = state.settings;
+  const shared = state.embed && !state.demo;
+  const inv = shared ? new Map((await api('/api/invites')).items.map(i => [i.member_id, i])) : new Map();
   return `<section class="card">
     <div class="card-head"><h2>Участники (${state.users.length} из 5)</h2>${state.users.length < 5 ? '<button class="btn sm" data-a="user-edit">+ Пригласить</button>' : ''}</div>
-    ${state.users.map(u => `<div class="row">${avatar(u)}<div class="row-main"><div class="title">${esc(u.name)} ${u.role === 'admin' ? '<span class="badge accent">админ</span>' : ''}</div>
+    ${shared ? '<p class="meta">Нажмите 🔗 у человека — получите его личную ссылку. Кто откроет её, тот и станет этим участником.</p>' : ''}
+    ${state.users.map(u => `<div class="row">${avatar(u)}<div class="row-main"><div class="title">${esc(u.name)} ${u.role === 'admin' ? '<span class="badge accent">админ</span>' : ''}
+      ${shared ? (inv.get(u.id) && inv.get(u.id).linked ? '<span class="badge green">подключён</span>' : '<span class="badge">не подключён</span>') : ''}</div>
       <div class="meta">${state.embed ? '' : 'логин ' + esc(u.login)}${u.is_student ? ' · учится' : ''}${u.can_edit_menu ? ' · может менять меню' : ''}${u.hide_medical ? ' · 🔒 мед. карта скрыта' : ''}</div></div>
-      <div class="row-side">${state.embed ? (state.demo ? '' : `<button class="btn ghost sm" data-a="user-unlink" data-id="${u.id}" title="Отвязать аккаунт Claude от участника">⛓</button>`) : `<button class="btn ghost sm" data-a="user-pass" data-id="${u.id}" title="Сбросить пароль">🔑</button>`}<button class="btn ghost icon sm" data-a="user-edit" data-id="${u.id}" aria-label="Изменить">✎</button></div></div>`).join('')}
+      <div class="row-side">${state.embed ? (state.demo ? '' : `${u.id !== state.me.id ? `<button class="btn sm" data-a="invite" data-id="${u.id}" title="Личная ссылка для участника">🔗 Ссылка</button>` : ''}${inv.get(u.id) && inv.get(u.id).linked && u.id !== state.me.id ? `<button class="btn ghost sm" data-a="user-unlink" data-id="${u.id}" title="Отвязать аккаунт Claude от участника">⛓</button>` : ''}`) : `<button class="btn ghost sm" data-a="user-pass" data-id="${u.id}" title="Сбросить пароль">🔑</button>`}<button class="btn ghost icon sm" data-a="user-edit" data-id="${u.id}" aria-label="Изменить">✎</button></div></div>`).join('')}
   </section>
   <section class="card"><div class="card-head"><h2>Настройки семьи</h2><button class="btn sm" data-a="settings-edit">Изменить</button></div>
     <dl class="kv"><dt>Порций по умолчанию</dt><dd>${esc(s.portions)}</dd><dt>Утреннее напоминание</dt><dd>${esc(s.notify_morning)}</dd>
@@ -78,8 +82,21 @@ act({
   },
   async 'user-unlink'(el) {
     const u = state.users.find(x => x.id === Number(el.dataset.id));
-    if (!await askConfirm(`Отвязать аккаунт Claude от участника «${u.name}»? При следующем входе он выберет себя заново.`, 'Отвязать')) return;
-    await api(`/api/users/${u.id}/unlink`, { method: 'POST' }); toast('Аккаунт отвязан');
+    if (!await askConfirm(`Отвязать аккаунт Claude от участника «${u.name}»? Чтобы войти снова, ему понадобится новая личная ссылка.`, 'Отвязать')) return;
+    await api(`/api/users/${u.id}/unlink`, { method: 'POST' });
+    await api('/api/invites', { method: 'POST', body: { member_id: u.id } }); // старая ссылка перестаёт работать
+    toast('Аккаунт отвязан'); rerender();
+  },
+  async invite(el) { await showInvite(Number(el.dataset.id), false); },
+  async 'invite-new'(el) {
+    if (!await askConfirm('Создать новую ссылку? Старая перестанет работать.', 'Создать')) return;
+    document.querySelector('dialog.invite')?.remove();
+    await showInvite(Number(el.dataset.id), true);
+  },
+  async 'copy-invite'(el) {
+    const input = el.closest('.invite-box').querySelector('input');
+    try { await navigator.clipboard.writeText(input.value); toast('Ссылка скопирована'); }
+    catch { input.focus(); input.select(); toast('Выделено — скопируйте вручную (Ctrl+C или долгое нажатие)'); }
   },
   'user-pass'(el) {
     const u = state.users.find(x => x.id === Number(el.dataset.id));
@@ -100,6 +117,29 @@ act({
     });
   },
 });
+
+async function showInvite(memberId, fresh) {
+  const u = state.users.find(x => x.id === memberId);
+  const cur = (await api('/api/invites')).items.find(i => i.member_id === memberId) || {};
+  const code = fresh || !cur.code ? (await api('/api/invites', { method: 'POST', body: { member_id: memberId } })).code : cur.code;
+  const link = `${window.GNEZDO_URL || location.href.split('#')[0]}#${code}`;
+  openForm({
+    title: `Личная ссылка: ${u.name}`, submitLabel: 'Готово',
+    fields: [{ type: 'info', name: 'i', html: `
+      <div class="invite-box"><input type="text" readonly value="${esc(link)}" aria-label="Ссылка для ${esc(u.name)}" onclick="this.select()">
+      <button type="button" class="btn primary" data-a="copy-invite">Копировать</button></div>
+      ${cur.linked && !fresh ? `<p class="badge green">${esc(u.name)} уже подключён(а)</p>` : ''}
+      <ol class="invite-steps">
+        <li>В меню «Поделиться» пригласите ${esc(u.name)} по email как <b>редактора</b>.</li>
+        <li>Отправьте эту ссылку в WhatsApp или Telegram.</li>
+        <li>${esc(u.name)} входит в Claude и открывает ссылку — сайт сразу узнаёт его как «${esc(u.name)}».</li>
+      </ol>
+      <p class="meta">Ссылка личная: по ней войдёт только один человек. Если отправили не тому — создайте новую, старая перестанет работать.</p>
+      <button type="button" class="btn sm ghost" data-a="invite-new" data-id="${u.id}">Создать новую ссылку</button>` }],
+    onSubmit: async () => {},
+  });
+  document.querySelector('dialog.modal:last-of-type')?.classList.add('invite');
+}
 
 export async function renderNotifications() {
   const n = await api('/api/notifications');

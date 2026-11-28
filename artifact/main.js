@@ -8,6 +8,32 @@ import { boot, pollNotifications } from '../public/js/app.js';
 const root = document.getElementById('app');
 let store, backend, me = null, viewerId = null, isOwner = false;
 
+// Личная ссылка: ...artifact/<id>#papa-k3f9q2xz — по ней сайт сразу знает, кто открыл.
+const inviteCode = (location.hash.match(/^#([a-z0-9]+-[a-z0-9]{8})$/) || [])[1] || null;
+if (inviteCode) { try { history.replaceState(null, '', location.pathname + location.search + '#/'); } catch { location.hash = '#/'; } }
+
+function noAccessScreen(text) {
+  screen(`${logo}<h1>Гнездо</h1><div class="noaccess"><p>${text}</p></div>`);
+}
+/** Кто этот зритель: связь с участником, личная ссылка или (для владельца) выбор вручную. */
+function resolveIdentity() {
+  const link = store.get('links', viewerId);
+  if (link && store.get('users', link.member_id)) { me = store.get('users', link.member_id); return enterApp(); }
+  if (inviteCode) {
+    const inv = store.get('invites', inviteCode);
+    const member = inv && store.get('users', inv.member_id);
+    if (!member) return noAccessScreen('Эта ссылка больше не действует. Попросите администратора семьи прислать новую личную ссылку.');
+    const busy = store.list('links').find(l => l.member_id === member.id && l.id !== viewerId);
+    if (busy) return noAccessScreen(`По этой ссылке уже вошёл другой человек как «${esc(member.name)}». Если это ошибка, попросите администратора создать для вас новую ссылку.`);
+    store.put('links', { id: viewerId, member_id: member.id, at: new Date().toISOString(), via: 'invite' });
+    me = member;
+    toast(`Добро пожаловать, ${member.name}!`);
+    return enterApp();
+  }
+  if (isOwner) return pickScreen();
+  noAccessScreen('Чтобы войти, нужна ваша <b>личная ссылка</b>. Попросите администратора семьи прислать её — он найдёт её в «Профиле» у вашего имени (кнопка 🔗).');
+}
+
 function screen(html) { document.body.classList.add('is-login'); root.innerHTML = `<main class="login"><div class="card login-card">${html}</div></main>`; }
 const logo = `<div class="logo-big" aria-hidden="true"><img src="${window.GNEZDO_LOGO}" alt="" width="72" height="72"></div>`;
 
@@ -98,12 +124,12 @@ function startDemo(reason) {
 function pickScreen() {
   const taken = new Map(store.list('links').map(l => [l.member_id, l.id]));
   const people = store.list('users').sort((a, b) => (a.role === 'admin' ? -1 : 0) - (b.role === 'admin' ? -1 : 0) || a.id - b.id);
-  screen(`${logo}<h1>Кто вы?</h1><p class="muted">Выберите себя один раз — дальше «Гнездо» будет узнавать вас по аккаунту Claude.</p>
+  screen(`${logo}<h1>Кто вы?</h1><p class="muted">Вы владелец сайта — выберите себя. Остальным членам семьи отправьте личные ссылки из «Профиля».</p>
     <div class="pick">${people.map(u => {
       const busy = taken.has(u.id) && taken.get(u.id) !== viewerId;
       return `<button class="pick-btn" data-id="${u.id}" ${busy ? 'disabled' : ''}><span class="av" style="--c:${esc(u.color)}">${esc(u.name[0])}</span><span>${esc(u.name)}${u.role === 'admin' ? ' <small class="muted">админ</small>' : ''}${busy ? '<small class="muted">уже выбрано</small>' : ''}</span></button>`;
     }).join('')}</div>
-    <p class="meta">Если вас «уже выбрал» кто-то другой, попросите администратора отвязать аккаунт в профиле участника.</p>`);
+    <p class="meta">Участник, которого уже выбрали, недоступен. Отвязать его можно в «Профиле» (кнопка ⛓).</p>`);
   root.querySelectorAll('.pick-btn').forEach(b => b.onclick = () => {
     const id = Number(b.dataset.id);
     store.put('links', { id: viewerId, member_id: id, at: new Date().toISOString() });
@@ -118,7 +144,7 @@ function setupScreen() {
     <button class="btn block" data-demo="0">Создать только участников</button></div>
     <p class="meta">Примеры — меню, блюда, магазины, домашние дела, расписание и визиты. Их можно изменить или удалить.</p>`);
   root.querySelectorAll('[data-demo]').forEach(b => b.onclick = () => {
-    if (store.list('users').length) return pickScreen();
+    if (store.list('users').length) return resolveIdentity();
     seedFamily(store, { demo: b.dataset.demo === '1', syncAllPayments: backend.syncAllPayments });
     toast('Семья создана');
     pickScreen();
@@ -139,7 +165,7 @@ async function start() {
   store = memoryStore(persistTo(db));
   backend = createBackend(store, {
     getMe: () => (me ? store.get('users', me.id) : null),
-    onLogout: () => { store.remove('links', viewerId); me = null; state.me = null; setTimeout(pickScreen, 50); },
+    onLogout: () => { if (!isOwner) return; store.remove('links', viewerId); me = null; state.me = null; setTimeout(resolveIdentity, 50); },
     assets,
   });
 
@@ -153,7 +179,7 @@ async function start() {
         for (const ch of snap.docChanges()) store.applyRemote(t, ch.doc.id, ch.type === 'removed' ? null : ch.doc.data());
         if (!loaded.has(t) && !snap.metadata.fromCache) { loaded.add(t); if (loaded.size === TABLES.length) { clearTimeout(timer); resolve(); } }
         if (ready && !snap.metadata.hasPendingWrites) {
-          if (t === 'links' && me && !store.get('links', viewerId) && state.me) { me = null; state.me = null; pickScreen(); return; }
+          if (t === 'links' && me && !store.get('links', viewerId) && state.me) { me = null; state.me = null; resolveIdentity(); return; }
           scheduleRerender();
         }
       }, err => { console.error('db', t, err); if (!ready) toast('Не удалось загрузить часть данных', 'err'); });
@@ -164,10 +190,8 @@ async function start() {
     screen(`${logo}<h1>Гнездо</h1><p class="muted">Общая база семьи пока не отвечает. Проверьте интернет и откройте страницу ещё раз.</p>`);
     return;
   }
-  if (!store.list('users').length) return setupScreen();
-  const link = store.get('links', viewerId);
-  if (link && store.get('users', link.member_id)) { me = store.get('users', link.member_id); return enterApp(); }
-  pickScreen();
+  state.canRepick = isOwner;
+  if (!store.list('users').length) return isOwner ? setupScreen() : noAccessScreen('Семья в «Гнезде» ещё не создана. Попросите владельца сайта открыть его первым.');
+  resolveIdentity();
 }
-void isOwner;
 start();

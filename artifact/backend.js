@@ -35,7 +35,7 @@ let lastId = 0;
 /** Числовой id, растущий со временем и уникальный между устройствами (влезает в Number). */
 export function newId() { let id = Date.now() * 1000 + Math.floor(Math.random() * 1000); if (id <= lastId) id = lastId + 1; lastId = id; return id; }
 
-export const TABLES = ['users', 'links', 'settings', 'tasks', 'checks', 'restrictions', 'stores', 'products', 'dishes', 'menu', 'menu_templates',
+export const TABLES = ['users', 'links', 'invites', 'settings', 'tasks', 'checks', 'restrictions', 'stores', 'products', 'dishes', 'menu', 'menu_templates',
   'events', 'shopping', 'expenses', 'lessons', 'courses', 'payments', 'visits', 'recommendations', 'files', 'notifications'];
 
 export const DEFAULT_SETTINGS = { portions: '5', budget_food_week: '60000', budget_food_month: '250000', budget_study_month: '120000',
@@ -360,6 +360,21 @@ export function createBackend(store, { getMe, onLogout, assets } = {}) {
     S.update('users', id, patch);
     return { ok: true };
   });
+  // Личные ссылки-приглашения: админ сам решает, кто из семьи откроет сайт под каким именем.
+  route('GET', '/api/invites', ({ user }) => {
+    needAdmin(user);
+    return { items: users().map(u => ({ member_id: u.id, code: (S.list('invites').find(i => i.member_id === u.id) || {}).id || null, linked: S.list('links').some(l => l.member_id === u.id) })) };
+  });
+  route('POST', '/api/invites', ({ user, body }) => {
+    needAdmin(user);
+    const u = S.get('users', body.member_id) || fail(404, 'Нет такого участника');
+    for (const i of S.list('invites').filter(i => i.member_id === u.id)) S.remove('invites', i.id);
+    const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+    const rnd = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => abc[b % abc.length]).join('');
+    const code = `${String(u.login || '').toLowerCase().replace(/[^a-z0-9]/g, '') || 'member'}-${rnd}`;
+    S.put('invites', { id: code, member_id: u.id, created_at: nowIso() });
+    return { code };
+  });
   route('POST', '/api/users/:id/unlink', ({ user, params }) => {
     needAdmin(user);
     for (const l of S.list('links').filter(l => l.member_id === Number(params.id))) S.remove('links', l.id);
@@ -371,6 +386,7 @@ export function createBackend(store, { getMe, onLogout, assets } = {}) {
     if (id === user.id) fail(400, 'Нельзя удалить самого себя');
     S.remove('users', id);
     for (const l of S.list('links').filter(l => l.member_id === id)) S.remove('links', l.id);
+    for (const i of S.list('invites').filter(i => i.member_id === id)) S.remove('invites', i.id);
     return { ok: true };
   });
   route('PUT', '/api/settings', ({ user, body }) => {

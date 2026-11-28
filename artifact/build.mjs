@@ -36,7 +36,7 @@ const html = `<title>Гнездо</title>
 ${css}
 </style>
 <div id="app"><div class="boot">Загрузка…</div></div>
-<script>window.GNEZDO_EMBED = true; window.GNEZDO_LOGO = ${JSON.stringify(logo)};</script>
+<script>window.GNEZDO_EMBED = true; window.GNEZDO_URL = "https://claude.ai/artifact/X36vZEE9e7UTM4oKgzDqcp"; window.GNEZDO_LOGO = ${JSON.stringify(logo)};</script>
 <script>
 (() => {
 ${js.replace(/<\/script/gi, '<\\/script')}
