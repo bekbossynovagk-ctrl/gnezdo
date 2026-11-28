@@ -1,5 +1,5 @@
 // Общие компоненты задач: строка с галочкой и форма создания/редактирования.
-import { api, esc, act, avatar, checkBtn, checkedBy, fmtDate, isAdmin, openForm, REPEAT, repeatLabel, state, userOptions, userName, rerender, toast } from '../core.js';
+import { api, esc, act, askConfirm, avatar, checkBtn, checkedBy, fmtDate, isAdmin, openForm, REPEAT, repeatLabel, state, userOptions, userName, rerender, toast } from '../core.js';
 
 export const HOME_SUBS = [['cleaning', 'Уборка'], ['laundry', 'Стирка'], ['ironing', 'Глажка'], ['cooking', 'Готовка'], ['shopping', 'Закуп продуктов']];
 export const ZONES = ['Кухня', 'Ванная', 'Комнаты', 'Коридор', 'Балкон', 'Двор'];
@@ -70,7 +70,7 @@ act({
   },
   'task-new'(el) { taskForm({}, { section: el.dataset.section || 'home', subsection: el.dataset.sub || undefined, zone: el.dataset.zone || undefined }); },
   async 'task-approve'(el) { await api(`/api/tasks/${el.dataset.id}/approve`, { method: 'POST' }); toast('Задача утверждена'); rerender(); },
-  async 'task-reject'(el) { if (confirm('Отклонить предложение?')) { await api(`/api/tasks/${el.dataset.id}`, { method: 'DELETE' }); rerender(); } },
+  async 'task-reject'(el) { if (await askConfirm('Отклонить предложение?', 'Отклонить')) { await api(`/api/tasks/${el.dataset.id}`, { method: 'DELETE' }); rerender(); } },
 });
 
 export async function proposedBlock() {

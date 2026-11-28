@@ -1,5 +1,5 @@
 // Раздел «Питание дома».
-import { api, esc, act, avatar, bar, canMenu, checkBtn, cover, checkedBy, chip, empty, fmtDate, isAdmin, money, openForm, state, tabsBar, today, userById, userName, userOptions, weekNav, weekStart, addDays, WD, rerender, toast } from '../core.js';
+import { api, esc, act, askConfirm, fileUrl, avatar, bar, canMenu, checkBtn, cover, checkedBy, chip, empty, fmtDate, isAdmin, money, openForm, state, tabsBar, today, userById, userName, userOptions, weekNav, weekStart, addDays, WD, rerender, toast } from '../core.js';
 
 export const SUBS = [['menu', 'Меню на неделю'], ['products', 'Продукты'], ['events', 'Праздники и гости'], ['shopping', 'Список покупок'], ['stores', 'Магазины'], ['budget', 'Бюджет'], ['dishes', 'Блюда и рецепты']];
 const MEALS = [['breakfast', 'Завтрак'], ['dinner', 'Ужин']];
@@ -87,7 +87,7 @@ act({
     if (!dish) return;
     openForm({ title: dish.name, fields: [{ type: 'info', name: 'i', html: `<h4>Ингредиенты на ${m ? m.people : 5} чел.</h4>${dishDetails(dish, m ? m.people : 5)}` }], submitLabel: 'Закрыть', onSubmit: async () => {} });
   },
-  async 'menu-copy'(el) { if (confirm('Заменить меню этой недели меню прошлой недели?')) { await api('/api/menu/copy', { method: 'POST', body: { week: el.dataset.week } }); toast('Меню скопировано'); rerender(); } },
+  async 'menu-copy'(el) { if (await askConfirm('Заменить меню этой недели меню прошлой недели?', 'Заменить')) { await api('/api/menu/copy', { method: 'POST', body: { week: el.dataset.week } }); toast('Меню скопировано'); rerender(); } },
   'menu-save-tpl'(el) {
     openForm({ title: 'Сохранить меню как шаблон', fields: [{ name: 'name', label: 'Название шаблона', required: true, value: 'Обычная неделя' }],
       onSubmit: d => api('/api/menu/save-template', { method: 'POST', body: { week: el.dataset.week, name: d.name } }) });
@@ -345,7 +345,7 @@ act({
     openForm({
       title: 'Чеки', submitLabel: 'Загрузить',
       fields: [
-        { type: 'info', name: 'i', html: f.length ? f.map(x => `<div class="between"><a href="/api/files/${x.id}" target="_blank">${esc(x.name)}</a><span class="meta">${Math.round(x.size / 1024)} КБ</span></div>`).join('') : '<p class="muted">Чеков нет</p>' },
+        { type: 'info', name: 'i', html: f.length ? f.map(x => `<div class="between"><a href="${esc(fileUrl(x))}" target="_blank" rel="noopener">${esc(x.name)}</a><span class="meta">${Math.round(x.size / 1024)} КБ</span></div>`).join('') : '<p class="muted">Чеков нет</p>' },
         { name: 'file', label: 'Добавить фото чека', type: 'file', accept: 'image/*,application/pdf' },
       ],
       onSubmit: async d => { if (d.file) await api('/api/files', { method: 'POST', body: { owner_kind: 'expense', owner_id: Number(id), ...d.file } }); },

@@ -1,5 +1,5 @@
 // Раздел «Врачи».
-import { api, esc, act, avatar, checkBtn, checkedBy, empty, fmtDate, fmtDateTime, isAdmin, openForm, state, tabsBar, today, userName, userOptions, addDays, rerender, toast } from '../core.js';
+import { api, esc, act, askConfirm, fileUrl, avatar, checkBtn, checkedBy, empty, fmtDate, fmtDateTime, isAdmin, openForm, state, tabsBar, today, userName, userOptions, addDays, rerender, toast } from '../core.js';
 import { taskRow } from './tasks.js';
 
 export const SUBS = [['calendar', 'Календарь визитов'], ['reminders', 'Напоминания'], ['recs', 'Рекомендации'], ['history', 'История визитов']];
@@ -93,7 +93,7 @@ async function history(params) {
     <div class="meta">${esc(v.clinic || '')}${v.purpose ? ' · ' + esc(v.purpose) : ''}</div>
     ${v.conclusion ? `<p><strong>Заключение:</strong> ${esc(v.conclusion)}</p>` : '<p class="muted">Заключение не записано</p>'}
     ${v.recommendations.length ? `<ul class="recs">${v.recommendations.map(r => `<li>${recLabel(r.type)} — ${esc(r.text)}</li>`).join('')}</ul>` : ''}
-    <div class="files">${v.files.map(f => `<span class="tag"><a href="/api/files/${f.id}" target="_blank">📎 ${esc(f.name)}</a>${canEditVisit(v) ? `<button data-a="file-del" data-id="${f.id}" aria-label="Удалить файл">×</button>` : ''}</span>`).join('')}</div>
+    <div class="files">${v.files.map(f => `<span class="tag"><a href="${esc(fileUrl(f))}" target="_blank" rel="noopener">📎 ${esc(f.name)}</a>${canEditVisit(v) ? `<button data-a="file-del" data-id="${f.id}" aria-label="Удалить файл">×</button>` : ''}</span>`).join('')}</div>
     ${canEditVisit(v) ? `<div class="toolbar"><button class="btn sm" data-a="visit-edit" data-id="${v.id}">Заключение</button><button class="btn sm" data-a="rec-edit" data-visit="${v.id}">+ Рекомендация</button><button class="btn sm" data-a="visit-file" data-id="${v.id}">📎 Файл (анализы, фото)</button></div>` : ''}
   </section>`).join('') || empty('История визитов пуста')}</div>`;
 }
@@ -159,5 +159,5 @@ act({
       onSubmit: d => api('/api/files', { method: 'POST', body: { owner_kind: 'visit', owner_id: Number(el.dataset.id), ...d.file } }),
     });
   },
-  async 'file-del'(el) { if (confirm('Удалить файл?')) { await api(`/api/files/${el.dataset.id}`, { method: 'DELETE' }); rerender(); } },
+  async 'file-del'(el) { if (await askConfirm('Удалить файл?', 'Удалить')) { await api(`/api/files/${el.dataset.id}`, { method: 'DELETE' }); rerender(); } },
 });

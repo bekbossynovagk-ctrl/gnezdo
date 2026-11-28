@@ -1,7 +1,15 @@
 // Общие помощники интерфейса «Гнездо».
-export const state = { me: null, users: [], settings: {}, stores: [], today: '', route: { section: '', sub: '', params: {} } };
+export const state = { me: null, users: [], settings: {}, stores: [], today: '', route: { section: '', sub: '', params: {} }, embed: false, demo: false };
+
+// В артефакте запросы обрабатывает встроенный backend страницы, а не сервер.
+let apiImpl = null;
+export function setApiImpl(fn) { apiImpl = fn; state.embed = true; }
 
 export async function api(path, { method = 'GET', body } = {}) {
+  if (apiImpl) {
+    try { return await apiImpl(method, path, body); }
+    catch (e) { if (e.status === 401) window.dispatchEvent(new Event('gnezdo:logout')); throw new Error(e.message || 'Ошибка'); }
+  }
   const res = await fetch(path, {
     method, credentials: 'same-origin',
     headers: { 'x-gnezdo': '1', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
@@ -129,6 +137,24 @@ export function toast(msg, type = 'ok') {
   setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 3200);
 }
 
+/** Подтверждение внутри страницы (системный confirm() в артефакте не работает). */
+export function askConfirm(text, okLabel = 'Да') {
+  return new Promise(resolve => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'modal confirm';
+    dlg.innerHTML = `<form method="dialog"><div class="modal-body"><p class="confirm-text">${esc(text)}</p></div>
+      <footer><span class="grow"></span><button type="button" class="btn ghost" data-no>Отмена</button><button type="submit" class="btn primary" data-yes>${esc(okLabel)}</button></footer></form>`;
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    const done = v => { dlg.close(); dlg.remove(); resolve(v); };
+    dlg.querySelector('[data-no]').onclick = () => done(false);
+    dlg.addEventListener('cancel', e => { e.preventDefault(); done(false); });
+    dlg.querySelector('form').onsubmit = e => { e.preventDefault(); done(true); };
+    dlg.querySelector('[data-yes]').focus();
+  });
+}
+export const fileUrl = f => f.url || `/api/files/${f.id}`;
+
 // ---------- Модальные формы ----------
 const parseIngredients = text => text.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
   const [name, qty, unit] = l.split(/[;|]/).map(s => (s || '').trim());
@@ -190,7 +216,7 @@ export function openForm({ title, fields, submitLabel = 'Сохранить', on
   dlg.querySelectorAll('[data-close]').forEach(b => b.onclick = close);
   const errEl = dlg.querySelector('.form-err');
   if (onDelete) dlg.querySelector('[data-del]').onclick = async () => {
-    if (!confirm('Удалить безвозвратно?')) return;
+    if (!await askConfirm('Удалить безвозвратно?', 'Удалить')) return;
     try { await onDelete(); close(); toast('Удалено'); rerender(); } catch (e) { errEl.textContent = e.message; }
   };
   const form = dlg.querySelector('form');

@@ -1,0 +1,159 @@
+// Точка входа «Гнезда» в артефакте: общая база семьи (db), выбор «кто я» (user), файлы (assets).
+// Если общей базы нет (не вошли в аккаунт или доступ только на просмотр) — демо-режим в памяти браузера.
+import { memoryStore, createBackend, TABLES } from './backend.js';
+import { seedFamily } from './seed.js';
+import { state, setApiImpl, esc, toast, rerender, api } from '../public/js/core.js';
+import { boot, pollNotifications } from '../public/js/app.js';
+
+const root = document.getElementById('app');
+let store, backend, me = null, viewerId = null, isOwner = false;
+
+function screen(html) { document.body.classList.add('is-login'); root.innerHTML = `<main class="login"><div class="card login-card">${html}</div></main>`; }
+const logo = `<div class="logo-big" aria-hidden="true"><img src="${window.GNEZDO_LOGO}" alt="" width="72" height="72"></div>`;
+
+// ---------- Запись в общую базу: по одной записи на документ, не больше 4 одновременно ----------
+const queue = []; let active = 0; const chains = new Map();
+function setSaving() {
+  let pill = document.getElementById('saving');
+  if (!pill) { pill = document.createElement('div'); pill.id = 'saving'; pill.className = 'saving'; pill.setAttribute('role', 'status'); document.body.appendChild(pill); }
+  const n = queue.length + active;
+  pill.hidden = n === 0;
+  pill.textContent = n > 20 ? `Сохраняю… (${n})` : 'Сохраняю…';
+}
+function pump(db) {
+  while (active < 4 && queue.length) {
+    const job = queue.shift(); active++;
+    const run = async (attempt = 0) => {
+      const ref = db.collection('g_' + job.t).doc(String(job.id));
+      try { if (job.row) await ref.set(JSON.parse(JSON.stringify(job.row))); else await ref.delete(); }
+      catch (e) {
+        const code = e && e.code;
+        if ((code === 'unavailable' || code === 'resource_exhausted') && attempt < 4) { await new Promise(r => setTimeout(r, 600 * (attempt + 1) + Math.random() * 400)); return run(attempt + 1); }
+        if (code === 'quota_exceeded') toast('База семьи заполнена — удалите старые записи', 'err');
+        else if (code === 'invalid_argument') toast('Нет прав на изменение данных', 'err');
+        else toast('Не удалось сохранить изменение', 'err');
+      }
+    };
+    const key = job.t + '/' + job.id;
+    const p = (chains.get(key) || Promise.resolve()).then(() => run()).finally(() => { active--; if (chains.get(key) === p) chains.delete(key); setSaving(); pump(db); });
+    chains.set(key, p);
+  }
+  setSaving();
+}
+function persistTo(db) { return (t, id, row) => { queue.push({ t, id, row }); pump(db); }; }
+window.addEventListener('beforeunload', e => { if (queue.length + active) { e.preventDefault(); e.returnValue = ''; } });
+
+// ---------- Перерисовка при изменениях от других членов семьи ----------
+let rr = null;
+function scheduleRerender() {
+  clearTimeout(rr);
+  rr = setTimeout(async () => {
+    if (!state.me) return;
+    if (document.querySelector('dialog[open]')) return scheduleRerender();
+    const b = await api('/api/bootstrap').catch(() => null);
+    if (b) Object.assign(state, { me: b.me, users: b.users, settings: b.settings, stores: b.stores });
+    rerender(); pollNotifications();
+  }, 500);
+}
+
+// ---------- Вход в приложение ----------
+async function enterApp() {
+  document.body.classList.remove('is-login');
+  setApiImpl((m, p, b) => backend.handle(m, p, b));
+  await boot();
+  if (state.demo) {
+    const bar = document.createElement('div');
+    bar.className = 'demo-banner';
+    bar.textContent = state.demoReason;
+    document.body.insertBefore(bar, root);
+  }
+  try { if (me && me.role === 'admin' && !state.demo) backend.syncAllPayments(); backend.runNotifications(); pollNotifications(); } catch (e) { console.error(e); }
+  setInterval(() => { try { backend.runNotifications(); } catch (e) { console.error(e); } }, 60000);
+}
+
+function startDemo(reason) {
+  store = memoryStore();
+  backend = createBackend(store, { getMe: () => store.get('users', 1) });
+  seedFamily(store, { demo: true, syncAllPayments: backend.syncAllPayments });
+  me = store.get('users', 1);
+  state.demo = true;
+  state.demoReason = reason;
+  enterApp();
+}
+
+function pickScreen() {
+  const taken = new Map(store.list('links').map(l => [l.member_id, l.id]));
+  const people = store.list('users').sort((a, b) => (a.role === 'admin' ? -1 : 0) - (b.role === 'admin' ? -1 : 0) || a.id - b.id);
+  screen(`${logo}<h1>Кто вы?</h1><p class="muted">Выберите себя один раз — дальше «Гнездо» будет узнавать вас по аккаунту Claude.</p>
+    <div class="pick">${people.map(u => {
+      const busy = taken.has(u.id) && taken.get(u.id) !== viewerId;
+      return `<button class="pick-btn" data-id="${u.id}" ${busy ? 'disabled' : ''}><span class="av" style="--c:${esc(u.color)}">${esc(u.name[0])}</span><span>${esc(u.name)}${u.role === 'admin' ? ' <small class="muted">админ</small>' : ''}${busy ? '<small class="muted">уже выбрано</small>' : ''}</span></button>`;
+    }).join('')}</div>
+    <p class="meta">Если вас «уже выбрал» кто-то другой, попросите администратора отвязать аккаунт в профиле участника.</p>`);
+  root.querySelectorAll('.pick-btn').forEach(b => b.onclick = () => {
+    const id = Number(b.dataset.id);
+    store.put('links', { id: viewerId, member_id: id, at: new Date().toISOString() });
+    me = store.get('users', id);
+    enterApp();
+  });
+}
+
+function setupScreen() {
+  screen(`${logo}<h1>Гнездо</h1><p class="muted">Общая база семьи пока пустая. Создать участников: Мама (админ), Папа, Жасмин, Рамина, Адам?</p>
+    <div class="pick"><button class="btn primary block" data-demo="1">Создать семью с примерами</button>
+    <button class="btn block" data-demo="0">Создать только участников</button></div>
+    <p class="meta">Примеры — меню, блюда, магазины, домашние дела, расписание и визиты. Их можно изменить или удалить.</p>`);
+  root.querySelectorAll('[data-demo]').forEach(b => b.onclick = () => {
+    if (store.list('users').length) return pickScreen();
+    seedFamily(store, { demo: b.dataset.demo === '1', syncAllPayments: backend.syncAllPayments });
+    toast('Семья создана');
+    pickScreen();
+  });
+}
+
+async function start() {
+  screen(`${logo}<h1>Гнездо</h1><p class="muted">Подключаюсь к общей базе семьи…</p>`);
+  const c = window.claude;
+  if (!c || !c.use) return startDemo('Демо-режим: данные хранятся только в этой вкладке и пропадут после перезагрузки.');
+  const [db, user, assets] = await Promise.all([c.use('db'), c.use('user'), c.use('assets')]);
+  viewerId = user ? await user.id() : null;
+  const canWrite = user ? await user.can('data.write') : null;
+  isOwner = user ? await user.isOwner() : false;
+  if (!db || !viewerId) return startDemo('Демо-режим: войдите в аккаунт Claude, чтобы видеть общие данные семьи. Сейчас изменения хранятся только в этой вкладке.');
+  if (canWrite === false) return startDemo('Демо-режим: у вас доступ только на просмотр. Попросите владельца пригласить вас редактором. Изменения сейчас хранятся только в этой вкладке.');
+
+  store = memoryStore(persistTo(db));
+  backend = createBackend(store, {
+    getMe: () => (me ? store.get('users', me.id) : null),
+    onLogout: () => { store.remove('links', viewerId); me = null; state.me = null; setTimeout(pickScreen, 50); },
+    assets,
+  });
+
+  // Подписка на все таблицы; ждём первые ответы не дольше 10 секунд.
+  const loaded = new Set();
+  let ready = false, failed = false;
+  await new Promise(resolve => {
+    const timer = setTimeout(() => { failed = loaded.size < TABLES.length; resolve(); }, 10000);
+    for (const t of TABLES) {
+      db.collection('g_' + t).onSnapshot(snap => {
+        for (const ch of snap.docChanges()) store.applyRemote(t, ch.doc.id, ch.type === 'removed' ? null : ch.doc.data());
+        if (!loaded.has(t) && !snap.metadata.fromCache) { loaded.add(t); if (loaded.size === TABLES.length) { clearTimeout(timer); resolve(); } }
+        if (ready && !snap.metadata.hasPendingWrites) {
+          if (t === 'links' && me && !store.get('links', viewerId) && state.me) { me = null; state.me = null; pickScreen(); return; }
+          scheduleRerender();
+        }
+      }, err => { console.error('db', t, err); if (!ready) toast('Не удалось загрузить часть данных', 'err'); });
+    }
+  });
+  ready = true;
+  if (failed && !store.list('users').length) {
+    screen(`${logo}<h1>Гнездо</h1><p class="muted">Общая база семьи пока не отвечает. Проверьте интернет и откройте страницу ещё раз.</p>`);
+    return;
+  }
+  if (!store.list('users').length) return setupScreen();
+  const link = store.get('links', viewerId);
+  if (link && store.get('users', link.member_id)) { me = store.get('users', link.member_id); return enterApp(); }
+  pickScreen();
+}
+void isOwner;
+start();
